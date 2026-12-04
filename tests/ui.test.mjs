@@ -32,6 +32,29 @@ test('order pipeline links, explicit GST selection, product focus and draft rest
  try{
   window.eval(result.outputFiles[0].text);
   assert.equal(contents('h1'),'Order Dashboard');
+  for(const scope of ['1','2','non']){
+   go('#estimates/'+scope+'/new');
+   assert.equal(contents('h1'),'Create Estimate');
+   assert.equal(Boolean(doc.querySelector('[name=supply]')),scope!=='non');
+  }
+  set('line_0_catalog','demo-banner','change');
+  assert.equal(doc.querySelector('[name=line_0_name]').value,'Flex Banner');
+  set('line_0_quantity','2');
+  assert.match(contents('#estimate-totals'),/₹900\.00/);
+  doc.querySelector('[data-action="estimate-duplicate:0"]').click();
+  assert.equal(doc.querySelectorAll('.estimate-line').length,2);
+  doc.querySelector('[data-action="estimate-up:1"]').click();
+  doc.querySelector('[data-action="estimate-remove:1"]').click();
+  doc.querySelector('[data-action="estimate-charge"]').click();
+  set('line_1_name','Packing','change');
+  set('line_1_price','50');
+  assert.match(contents('#estimate-totals'),/₹950\.00/);
+  go('#estimates/all');
+  assert.match(contents('h1'),/All Profiles/);
+  go('#estimate/demo-estimate-non');
+  assert.match(contents('.invoice-title'),/NON-GST ESTIMATE/);
+  assert.match(contents('.paper'),/Flex Banner.*₹900\.00/s);
+  go('#dashboard');
   const newJobs=doc.querySelector('.status-grid a').hash;
   go(newJobs);
   assert.equal(doc.querySelector('[name=status]').value,'New');

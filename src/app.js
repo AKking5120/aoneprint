@@ -1,3 +1,4 @@
+import { estimateWorkspace } from './estimates.js';
 import { invoicePdf } from './invoice-pdf.js';
 import { createClient } from '@supabase/supabase-js';
 import { statuses, money, today, date, time, scopeOf, sum, calculate, amountWords, ledger, loginEmail } from './core.js';
@@ -46,6 +47,7 @@ const scopes=()=>[['1',profileLabel('1')],['2',profileLabel('2')],['non','Non-GS
 const splitTaxLabel=code=>['04','26','31','35','38'].includes(code)?'UTGST':'SGST';
 const states='01 Jammu and Kashmir|02 Himachal Pradesh|03 Punjab|04 Chandigarh|05 Uttarakhand|06 Haryana|07 Delhi|08 Rajasthan|09 Uttar Pradesh|10 Bihar|11 Sikkim|12 Arunachal Pradesh|13 Nagaland|14 Manipur|15 Mizoram|16 Tripura|17 Meghalaya|18 Assam|19 West Bengal|20 Jharkhand|21 Odisha|22 Chhattisgarh|23 Madhya Pradesh|24 Gujarat|26 Dadra and Nagar Haveli and Daman and Diu|27 Maharashtra|29 Karnataka|30 Goa|31 Lakshadweep|32 Kerala|33 Tamil Nadu|34 Puducherry|35 Andaman and Nicobar Islands|36 Telangana|37 Andhra Pradesh|38 Ladakh|97 Other Territory|96 Foreign Country'.split('|').map(x=>[x.slice(0,2),x]);
 const app=document.querySelector('#app');
+const estimates=estimateWorkspace({safe,control,select,textarea,button,link,header,empty,states,splitTaxLabel});
 let config=SHOP_CONFIG;
 try { if (!config.url) config=JSON.parse(localStorage.getItem('shopdesk-connection')||'null')||config; } catch {}
 const sb=config.url&&config.key&&!new URLSearchParams(location.search).has('demo')?createClient(config.url,config.key):null;
@@ -85,10 +87,17 @@ async function load() {
  if(error) throw error;
  if(!member){role=null; throw new Error('This account has no shop membership. Contact your administrator.');}
  const tables=[['profiles'],['customers'],['orders'],['items','order_id'],['invoices','order_id'],['payments'],['entries'],...(member.role==='admin'?[['audit']]:[])];
- const values=await Promise.all(tables.map(([t,key])=>readAll(t,key)));
+ const optional=['estimate_shop','estimate_catalog','estimate_enquiries','estimates'];
+ const [values,estimateValues]=await Promise.all([
+  Promise.all(tables.map(([t,key])=>readAll(t,key))),
+  Promise.all(optional.map(t=>readAll(t==='estimates'&&member.role==='admin'?'estimate_owner_report':t).catch(error=>{
+   if(error.code==='PGRST205'||error.code==='42P01')return null;
+   throw error;
+  }))),
+ ]);
  if(generation!==loadVersion) return;
  role=member.role;
- data={audit:[],...Object.fromEntries(tables.map(([t],i)=>[t,values[i]]))};
+ data={audit:[],...Object.fromEntries(tables.map(([t],i)=>[t,values[i]])),...Object.fromEntries(optional.map((t,i)=>[t,estimateValues[i]]))};
 }
 async function refresh() {
  loading=true; problem=''; render();
@@ -111,7 +120,7 @@ function header(title,desc,actions=''){
 }
 function empty(message){return `<div class="empty">${icon('box',28)}<p>${safe(message)}</p></div>`;}
 function navigateLink([key,label,glyph],active){
- return `<a class="nav-link ${key===active?'selected':''}" href="#${key}" ${key===active?'aria-current="page"':''}>${icon(glyph,18)}<span>${label}</span></a>`;
+ return `<a class="nav-link ${key===active?'selected':''}" href="#${key}" ${key===active?'aria-current="page"':''}>${icon(glyph,18)}<span>${safe(label)}</span></a>`;
 }
 function render(){
  const r=route();
@@ -127,11 +136,15 @@ function render(){
  }
  const base=r.split('/')[0].split('?')[0];
  const active=['order','invoice','edit'].includes(base)?'orders':base;
- const label=routes.find(x=>x[0]===active)?.[1]||'Order Dashboard';
+ const label=['estimate','estimates'].includes(base)?'Estimates':routes.find(x=>x[0]===active)?.[1]||'Order Dashboard';
  app.innerHTML=`<div class="layout"><aside class="sidebar ${drawer?'open':''}" aria-label="Main navigation">
   <a class="brand" href="#dashboard"><img src="./icon.svg" alt=""><div><strong>Shopdesk</strong><small>Shop management</small></div></a>
   <nav><div class="nav-group">WORKSPACE</div>${routes.slice(0,4).map(x=>navigateLink(x,active)).join('')}
-  <div class="nav-group">ORDER REGISTRATIONS</div>${routes.slice(4,7).map(x=>navigateLink(x,active)).join('')}
+  ${[['1','profile-1'],['2','profile-2'],['non','non-gst']].map(([scope,key])=>`<div class="nav-group">${safe(profileLabel(scope))}</div>
+  ${navigateLink([key,'Orders','box'],active)}
+  ${navigateLink(['estimates/'+scope,'Estimates','file'],r.split('?')[0])}
+  ${navigateLink(['estimates/'+scope+'/new','Create Estimate','plus'],r.split('?')[0])}`).join('')}
+  ${role==='admin'?navigateLink(['estimates/all','All Profiles','chart'],r.split('?')[0]):''}
   <div class="nav-group">MANAGEMENT</div>${routes.slice(7).map(x=>navigateLink(x,active)).join('')}</nav>
   <div class="side-end"><a class="nav-link" href="${attr(apkUrl())}" ${window.ShopdeskAndroid?'':'download'}>${icon('download',18)} Download Android App</a>
   <div class="account"><span class="avatar">${safe((currentUser?.email||'SD').slice(0,2).toUpperCase())}</span><span><strong>${demo?'Sample workspace':safe(currentUser.email)}</strong><small>${demo?'Demo data':safe(role)}</small></span>${!demo?button('Sign out','signout','ghost'):''}</div></div></aside>
@@ -140,7 +153,16 @@ function render(){
   <main class="content">${problem?`<p class="form-error">${safe(problem)} ${button('Reload','reload')}</p>`:''}${loading?'<div class="panel empty">Loading records…</div>':page(r)}</main></div></div>`;
 }
 function page(r){
- const [base,id]=r.split('?')[0].split('/');
+ const [base,id,action]=r.split('?')[0].split('/');
+ if(base==='estimates'||base==='estimate'){
+  if(!demo&&!data.estimates)return header('Estimates','')+empty('The owner needs to apply the estimate database migration.');
+  if(base==='estimate')return estimates.detail(data,id);
+  if(!['1','2','non','all'].includes(id))return empty('Profile not found.');
+  if(id==='all')return estimates.list(data,id,role==='admin');
+  if(action==='new')return estimates.editor(data,id,new URLSearchParams(r.split('?')[1]||'').get('enquiry'));
+  if(action==='enquiry')return estimates.enquiryForm(data,id);
+  return estimates.list(data,id,role==='admin');
+ }
  if(base==='new'||base==='edit')return orderEditor(id);
  if(base==='order')return orderDetail(id);
  if(base==='invoice')return invoicePage(id);
@@ -381,6 +403,7 @@ function settings(){
  <label>Business logo<input type="file" name="logo_file" accept="image/png,image/jpeg,image/webp"></label>
  </div><div class="form-row">${p.logo?`<img src="${attr(p.logo)}" class="settings-logo" alt="Current logo"><label class="checkbox"><input type="checkbox" name="remove_logo"> Remove logo</label>`:''}
  <button class="btn primary">Save profile</button></div></fieldset></form>`).join('')}</div>
+ ${role==='admin'&&(demo||data.estimates)?estimates.settings(data):''}
  ${role==='admin'&&!demo?`<section class="panel table-panel"><div class="panel-head"><h2>Audit activity</h2></div>${data.audit.length?`<div class="table-wrap"><table><thead><tr><th>Date / time</th><th>Action</th><th>Record</th><th>Actor</th></tr></thead><tbody>${[...data.audit].reverse().slice(0,100).map(a=>`<tr><td>${date(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(a.at)))} · ${time(a.at)}</td><td>${safe(a.action)}</td><td>${safe(a.record_id)}</td><td>${safe(a.actor)}</td></tr>`).join('')}</tbody></table></div>`:empty('No audit events yet.')}</section>`:''}`;
 }
 function updateDraft(input){
@@ -417,7 +440,8 @@ async function write(action,payload){
  const id=pending?.payload===serialized?pending.id:crypto.randomUUID();
  localSet(key,{id,payload:serialized});
  if(!navigator.onLine)throw new Error('Offline · changes are pending on this device.');
- const {data:result,error}=await sb.rpc('shop_write',{action,request_id:id,payload});
+ const estimateAction=action.startsWith('estimate:');
+ const {data:result,error}=await sb.rpc(estimateAction?'estimate_write':'shop_write',{action:estimateAction?action.slice(9):action,request_id:id,payload});
  if(error){
   if(/^[0-9A-Z]{5}$/.test(error.code||'')){localStorage.removeItem(key);error.validation=true;}
   throw error;
@@ -442,6 +466,7 @@ function asDataURL(file){
 }
 app.addEventListener('input',e=>{
  const f=e.target.form;
+ if(f?.dataset.form==='estimate-save'&&e.target.tagName!=='SELECT'){estimates.update(e.target,data,render);return;}
  if(f?.dataset.form==='order'&&e.target.name==='reuse_search'){
   const q=e.target.value.toLowerCase();
   const available=data.customers.filter(c=>c.id===draft.customer.id||[c.name,c.phone,c.gstin].some(v=>String(v||'').toLowerCase().includes(q)));
@@ -451,6 +476,9 @@ app.addEventListener('input',e=>{
  if(f?.dataset.form==='order'&&e.target.tagName!=='SELECT')updateDraft(e.target);
 });
 app.addEventListener('change',e=>{
+ const f=e.target.form;
+ if(f?.dataset.form==='estimate-save'&&e.target.tagName==='SELECT'){estimates.update(e.target,data,render);return;}
+ if(f?.dataset.form==='estimate-enquiry'&&e.target.name==='customer_id'){estimates.fillEnquiryCustomer(f,data);return;}
  if(e.target.form?.dataset.form==='order'&&e.target.tagName==='SELECT')updateDraft(e.target);
 });
 const print=()=>window.ShopdeskAndroid?window.ShopdeskAndroid.printDocument():window.print();
@@ -507,6 +535,9 @@ function invoiceError(message){
 app.addEventListener('click',async e=>{
  const target=e.target.closest('[data-action]');if(!target)return;
  const [action,id]=target.dataset.action.split(':');
+ if(['estimate-add','estimate-charge','estimate-remove','estimate-duplicate','estimate-up','estimate-down'].includes(action)){
+  estimates.mutate(action,id,render);return;
+ }
  if(action==='menu'){drawer=!drawer;render();return;}
  if(action==='add-item'){draft.items.push(blankItem());keepDraft();render();document.querySelector(`[name="item_${draft.items.length-1}_job"]`)?.focus();return;}
  if(action==='remove-item'){
@@ -552,6 +583,11 @@ async function submitWrite(action,payload,target){
   if(action==='save_order'){
    localStorage.removeItem(draftKey(editing));draft=null;
    navigate('order/'+r.id);
+  }else if(action==='estimate:save'){
+   estimates.reset();
+   navigate('estimate/'+r.id);
+  }else if(action==='estimate:enquiry'){
+   navigate('estimates/'+payload.scope);
   }else render();
   notify(action==='invoice'?'Finalized invoice '+r.number:'Saved');
  }catch(e){
@@ -572,6 +608,20 @@ app.addEventListener('submit',async e=>{
   catch(error){notify(error.message,true);}
   finally{submit.disabled=false;}return;
  }
+ if(kind==='estimate-report'){estimates.setReport(v);render();return;}
+ if(kind==='estimate-save'){await submitWrite('estimate:save',estimates.getDraft(),submit);return;}
+ if(kind==='estimate-enquiry'){
+  await submitWrite('estimate:enquiry',{scope:f.dataset.scope,details:v.details,customer:estimates.customerFrom(v,v.customer_id)},submit);return;
+ }
+ if(kind==='estimate-shop'){
+  try{
+   const {logo_file,remove_logo,...fields}=v;
+   const logo=logo_file?.size?await asDataURL(logo_file):remove_logo?'':data.estimate_shop?.[0]?.logo||'';
+   await submitWrite('estimate:shop',{...fields,logo},submit);
+  }catch(error){notify(error.message,true);}
+  return;
+ }
+ if(kind==='estimate-catalog'){await submitWrite('estimate:catalog',v,submit);return;}
  if(kind==='filters'){filters[route()]=v;const scope={'profile-1':'1','profile-2':'2','non-gst':'non'}[route().split('?')[0]];if(scope)v.scope=scope;render();return;}
  if(kind==='ledger-filters'){ledgerFilters[id]=v;render();return;}
  if(kind==='customer-filter'){customerFilter=v.scope;render();return;}
@@ -588,7 +638,7 @@ app.addEventListener('submit',async e=>{
  if(kind==='status'||kind==='payment'||kind==='entry')await submitWrite(kind,{...v,...(id?{id}:{})},submit);
 });
 const originalRender=render;
-render=function(){originalRender();previewTotals();};
+render=function(){originalRender();previewTotals();estimates.updateTotals(data);};
 window.shopdeskBack=()=>{if(!drawer)return false;drawer=false;render();return true;};
 window.addEventListener('hashchange',()=>{clearInvoicePdf();window.scrollTo(0,0);render();});
 window.addEventListener('offline',()=>{if(draft)keepDraft();});
@@ -596,7 +646,7 @@ if(sb){
  sb.auth.onAuthStateChange((event,session)=>{
   const next=session?.user||null;
   if(next?.id===currentUser?.id&&event!=='INITIAL_SESSION')return;
-  currentUser=next;role=null;loadVersion++;draft=null;
+  currentUser=next;role=null;loadVersion++;draft=null;estimates.reset();
   if(!next){loading=false;problem='';data=seedDemo();render();return;}
   setTimeout(refresh,0);
  });

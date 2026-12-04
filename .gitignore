@@ -1,6 +1,8 @@
-node_modules/
+/node_modules
 .env*
 android/browser-config.json
 android/*.jks
 android/*.keystore
 dist/shopdesk.apk
+
+/dist/app.js

@@ -75,3 +75,12 @@ The APK is produced at `dist/shopdesk.apk` and the build prints the verification
 Run `npm test` for transaction-level tests against a disposable PostgreSQL instance. It exercises both registrations, counters, invoice snapshot isolation, blank delivery date, repeat attempts, saved-order edits with existing payments, non-GST, common ledger entries, and access controls.
 
 For live acceptance, sign in as staff, save orders for each profile and a Non-GST order with a blank delivery date, record Cash and Online payments, then review profile filters and the combined ledger. Finalize both GST invoices, change a profile as admin, and reopen the invoices to compare name, GSTIN and bank details. Print a long invoice with several dozen short rows, check all pages in Save PDF, then open its WhatsApp message without sending. Install the signed APK, sign in to the same project, confirm orders appear, test Android Back from order and invoice screens, and repeat print, logo selection and WhatsApp.
+
+## Manual estimates
+
+On an existing Aone Prints database, run [migrations/manual-estimates.sql](migrations/manual-estimates.sql) once in the same Supabase project's SQL Editor. For a fresh installation, run it after `setup.sql`. The migration adds estimate records, an estimate catalog, enquiries and Non-GST business details. It does not migrate or rewrite existing orders or invoices.
+
+- Use the GST 1, GST 2, or Non-GST navigation group to open its orders and estimates or create an estimate with that profile preselected.
+- Owners edit the two GST registrations in Settings, configure Non-GST seller details, add estimate catalog items, and view combined estimate reporting under All Profiles. Staff can make enquiries and estimates, including manual line items and editable copies of catalog items.
+- Saved estimates receive a separate sequence by profile and calendar year. The database calculates discounts, per-line GST, charges and rounding and saves a snapshot of seller and customer details.
+- The estimate view supports printing, saving a PDF and opening a WhatsApp message with estimate details. Attach the PDF manually if needed. Estimates do not post to collections or the order ledger.
