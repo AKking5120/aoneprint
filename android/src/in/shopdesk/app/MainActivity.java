@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
                 Uri url = request.getUrl();
                 if ("https".equals(url.getScheme()) && HOST.equals(url.getHost())) return false;
                 if (request.isForMainFrame() && "https".equals(url.getScheme())
-                    && ("wa.me".equals(url.getHost()) || "shopdesk-gst-2026.gentletapir513.chatgpt.site".equals(url.getHost()))) {
+                    && ("wa.me".equals(url.getHost()) || "shop.aoneprints.in".equals(url.getHost()))) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, url));
                     } catch (ActivityNotFoundException e) {

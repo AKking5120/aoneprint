@@ -35,7 +35,7 @@ export function seedDemo() {
     const {items:calculated,...totals}=estimateTotals(estimate,profile);
     return {...estimate,totals,lines:[{...banner,rate:profile?banner.rate:0,...calculated[0]}]};
   });
-  return {profiles,customers,orders,items,estimates:estimated,estimate_shop:[estimateShop],estimate_catalog:[banner],estimate_enquiries:[],invoices:[],payments:[
+  return {profiles,customers,orders,items,estimates:estimated,estimate_shop:[estimateShop],estimate_catalog:[banner],saved_products:[{id:'sample-product-banner',job:banner.name,specs:banner.description,unit:banner.unit,price:banner.price}],estimate_enquiries:[],invoices:[],payments:[
     {id:'p1',order_id:'demo-0',date:today(),amount:1500,mode:'Online',reference:'',notes:''},
     {id:'p2',order_id:'demo-3',date:today(),amount:2200,mode:'Cash',reference:'',notes:''},
   ],entries:[{id:'e1',scope:'common',date:today(),direction:'debit',amount:480,mode:'Cash',details:'Shop supplies'}],audit:[]};

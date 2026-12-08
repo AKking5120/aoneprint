@@ -87,7 +87,7 @@ async function load() {
  if(error) throw error;
  if(!member){role=null; throw new Error('This account has no shop membership. Contact your administrator.');}
  const tables=[['profiles'],['customers'],['orders'],['items','order_id'],['invoices','order_id'],['payments'],['entries'],...(member.role==='admin'?[['audit']]:[])];
- const optional=['estimate_shop','estimate_catalog','estimate_enquiries','estimates'];
+ const optional=['estimate_shop','estimate_catalog','estimate_enquiries','estimates','saved_products'];
  const [values,estimateValues]=await Promise.all([
   Promise.all(tables.map(([t,key])=>readAll(t,key))),
   Promise.all(optional.map(t=>readAll(t==='estimates'&&member.role==='admin'?'estimate_owner_report':t).catch(error=>{
@@ -111,7 +111,7 @@ function whatsapp(o){
  const msg=`Hello ${o.customer.name}, this is ${o.seller.name}.\nOrder: ${o.number}\nStatus: ${o.status}\nTotal: ${money(o.total)}\nReceived: ${money(paidFor(o.id))}\nBalance: ${money(balance(o))}`;
  return `<a class="btn whatsapp secondary" ${window.ShopdeskAndroid?'':'target="_blank" rel="noopener noreferrer"'} href="https://wa.me/${attr(o.customer.phone)}?text=${encodeURIComponent(msg)}">${icon('message',17)} WhatsApp</a>`;
 }
-function apkUrl(){return window.ShopdeskAndroid?'https://shopdesk-gst-2026.gentletapir513.chatgpt.site/shopdesk.apk':'./shopdesk.apk';}
+function apkUrl(){return window.ShopdeskAndroid?'https://shop.aoneprints.in/shopdesk.apk':'./shopdesk.apk';}
 function downloadButton(){
  return `<a class="btn secondary" href="${attr(apkUrl())}" ${window.ShopdeskAndroid?'':'download'}>${icon('download',17)} Download Android App</a>`;
 }
@@ -209,6 +209,7 @@ function orderList(base,r){
  <div class="actions"><button class="btn primary">Apply filters</button>${button('Reset','reset-filters')}</div></form>
  <section class="panel table-panel"><div class="panel-head"><h2>Orders</h2><span class="count">${filtered.length} records</span></div>${orderTable(filtered)}</section>`;
 }
+const productSaves=new WeakMap();
 const blankItem=()=>({job:'',specs:'',quantity:'',unit:'',price:'',amount:'',hsn:'',rate:''});
 function buildDraft(id){
  const saved=localGet(draftKey(id));
@@ -244,7 +245,11 @@ function orderEditor(id){
  ${select('Reuse customer','customer_id',data.customers.map(c=>[c.id,c.name+(c.phone?' · '+c.phone:'')]),d.customer.id,'New customer')}
  ${control('Customer name','customer_name',d.customer.name,'text','required')}${control('Phone with country code','customer_phone',d.customer.phone,'tel','placeholder="+91"')}
  ${control('Customer GSTIN (optional)','customer_gstin',d.customer.gstin)}${textarea('Customer address (optional)','customer_address',d.customer.address)}</div></section>
- <section class="panel form-panel"><div class="panel-head inline"><h2>Products</h2>${button('Add Product','add-item','secondary','plus')}</div>
+ <section class="panel form-panel"><div class="panel-head inline"><h2>Products</h2><div class="actions">${button('Add Saved Product','saved-products-open','secondary','search')}${button('Add Product','add-item','secondary','plus')}</div></div>
+ <dialog id="saved-product-picker" aria-labelledby="saved-product-heading">
+ <div class="panel-head inline"><h2 id="saved-product-heading">Add Saved Product</h2>${button('Close','saved-products-close','ghost')}</div>
+ ${control('Search products','saved_product_search','','search','placeholder="Name, specifications or unit"')}
+ <div id="saved-product-results" class="saved-product-results" aria-live="polite"></div></dialog>
  ${d.items.map((item,i)=>product(item,i,gst)).join('')}
  </section></div><aside><section class="panel form-panel totals sticky"><h2>Order summary</h2><div class="form-grid">
  ${select('Discount type','discount_type',[['fixed','Fixed ₹'],['percent','Percentage']],d.discount_type)}
@@ -254,14 +259,73 @@ function orderEditor(id){
 function product(item,i,gst){
  const n=(name)=>'item_'+i+'_'+name;
  const num='min="0" step="0.01"';
- return `<div class="product"><div class="product-head"><strong>Item ${i+1}</strong>${button('Remove','remove-item:'+i,'ghost')}</div><div class="product-grid">
+ return `<div class="product"><div class="product-head"><strong>Item ${i+1}</strong><div class="actions">${button('Save Product','save-product:'+i,'secondary')}${button('Remove','remove-item:'+i,'ghost')}</div></div><div class="product-grid">
  ${control('Job Name',n('job'),item.job,'text','required')}${control('Specs',n('specs'),item.specs)}
  ${control('Quantity',n('quantity'),item.quantity,'number','required min="0.001" step="0.001"')}
  ${control('Price',n('price'),item.price,'number',num)}
  ${control('Amount',n('amount'),item.amount,'number',num+' '+(item.price!==''?'readonly':'required'))}
  ${control('Unit',n('unit'),item.unit,'text','placeholder="pcs"')}
- ${gst?control('HSN / SAC',n('hsn'),item.hsn)+control('GST rate %',n('rate'),item.rate,'number',num+' max="100" required'):''}</div><div class="item-tax" id="item-tax-${i}"></div></div>`;
+ ${gst?control('HSN / SAC',n('hsn'),item.hsn)+control('GST rate %',n('rate'),item.rate,'number',num+' max="100" required'):''}</div><p class="product-save-status" data-product-status="${i}" role="status"></p><div class="item-tax" id="item-tax-${i}"></div></div>`;
 }
+function paintProductSaves(){
+ draft?.items.forEach((item,i)=>{
+  const state=productSaves.get(item);
+  const action=document.querySelector(`[data-action="save-product:${i}"]`);
+  const status=document.querySelector(`[data-product-status="${i}"]`);
+  if(!action||!status)return;
+  action.disabled=Boolean(state?.busy);
+  action.textContent=state?.busy?'Saving…':'Save Product';
+  status.textContent=state?.message||'';
+  status.classList.toggle('product-save-error',Boolean(state?.error));
+ });
+}
+async function saveProduct(item){
+ if(productSaves.get(item)?.busy)return;
+ function show(message,error=false,busy=false){
+  productSaves.set(item,{message,error,busy});
+  paintProductSaves();
+ }
+ const job=item.job.trim();
+ if(!job){show('Enter a product name first.',true);return;}
+ if(demo){show('Sign in to save products to the shared catalog.',true);return;}
+ if(!data.saved_products){show('The saved products migration is required.',true);return;}
+ const payload={job,specs:item.specs,unit:item.unit,price:item.price===''?null:item.price};
+ show('Saving product…',false,true);
+ const buyer=currentUser?.id;
+ const catalog=data.saved_products;
+ try{
+  const {data:result,error}=await sb.rpc('save_order_product',{product:payload});
+  if(error)throw error;
+  if(result.status==='duplicate'){show('This product is already saved.');return;}
+  if(result.status!=='saved')throw new Error('Unexpected response from the product catalog.');
+  if(currentUser?.id===buyer&&data.saved_products===catalog)catalog.push(result.product);
+  show('Product saved.');
+ }catch(error){show('Product could not be saved. '+error.message,true);}
+}
+function showSavedProducts(search=''){
+ const results=document.querySelector('#saved-product-results');
+ if(!results)return;
+ const query=search.trim().toLocaleLowerCase();
+ const matching=(data.saved_products||[]).filter(product=>
+  [product.job,product.specs,product.unit].some(value=>value.toLocaleLowerCase().includes(query)))
+  .sort((a,b)=>a.job.localeCompare(b.job));
+ results.innerHTML=(matching.length?matching.map(p=>`<button type="button" class="saved-product-choice" data-action="saved-product-pick:${attr(p.id)}">
+   <strong>${safe(p.job)}</strong><span>${safe([p.specs,p.unit,p.price==null?'No saved price':money(p.price)].filter(Boolean).join(' · '))}</span></button>`).join('')
+  :empty(!demo&&!data.saved_products?'The saved products migration is required.':query?'No matching products.':'No saved products yet.'));
+}
+function reuseSavedProduct(id){
+ const item=data.saved_products?.find(product=>product.id===id);
+ if(!draft||!item)return;
+ const fields={job:item.job,specs:item.specs,unit:item.unit,price:item.price==null?'':String(item.price)};
+ let index=draft.items.findIndex(row=>Object.values(row).every(value=>value===''||value==null));
+ if(index<0){index=draft.items.length;draft.items.push(blankItem());}
+ Object.assign(draft.items[index],fields);
+ document.querySelector('#saved-product-picker').close();
+ keepDraft();
+ render();
+ document.querySelector(`[name="item_${index}_quantity"]`)?.focus();
+}
+
 function previewTotals(){
  const node=document.querySelector('#totals');if(!node||!draft)return;
  const profile=data.profiles.find(p=>String(p.id)===String(draft.profile_id));
@@ -466,6 +530,7 @@ function asDataURL(file){
 }
 app.addEventListener('input',e=>{
  const f=e.target.form;
+ if(e.target.name==='saved_product_search'){showSavedProducts(e.target.value);return;}
  if(f?.dataset.form==='estimate-save'&&e.target.tagName!=='SELECT'){estimates.update(e.target,data,render);return;}
  if(f?.dataset.form==='order'&&e.target.name==='reuse_search'){
   const q=e.target.value.toLowerCase();
@@ -535,6 +600,17 @@ function invoiceError(message){
 app.addEventListener('click',async e=>{
  const target=e.target.closest('[data-action]');if(!target)return;
  const [action,id]=target.dataset.action.split(':');
+ if(action==='save-product'){const item=draft?.items[Number(id)];if(item)await saveProduct(item);return;}
+ if(action==='saved-products-open'){
+  const dialog=document.querySelector('#saved-product-picker');
+  const search=dialog.querySelector('input');
+  showSavedProducts(search.value);
+  dialog.showModal();
+  search.focus();
+  return;
+ }
+ if(action==='saved-products-close'){document.querySelector('#saved-product-picker').close();return;}
+ if(action==='saved-product-pick'){reuseSavedProduct(id);return;}
  if(['estimate-add','estimate-charge','estimate-remove','estimate-duplicate','estimate-up','estimate-down'].includes(action)){
   estimates.mutate(action,id,render);return;
  }
@@ -598,6 +674,9 @@ async function submitWrite(action,payload,target){
   busy=false;target.disabled=false;target.innerHTML=previous;
  }
 }
+app.addEventListener('keydown',e=>{
+ if(e.target.name==='saved_product_search'&&e.key==='Enter')e.preventDefault();
+});
 app.addEventListener('submit',async e=>{
  e.preventDefault();
  const f=e.target;
@@ -638,7 +717,7 @@ app.addEventListener('submit',async e=>{
  if(kind==='status'||kind==='payment'||kind==='entry')await submitWrite(kind,{...v,...(id?{id}:{})},submit);
 });
 const originalRender=render;
-render=function(){originalRender();previewTotals();estimates.updateTotals(data);};
+render=function(){originalRender();previewTotals();paintProductSaves();estimates.updateTotals(data);};
 window.shopdeskBack=()=>{if(!drawer)return false;drawer=false;render();return true;};
 window.addEventListener('hashchange',()=>{clearInvoicePdf();window.scrollTo(0,0);render();});
 window.addEventListener('offline',()=>{if(draft)keepDraft();});

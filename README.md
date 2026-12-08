@@ -84,3 +84,9 @@ On an existing Aone Prints database, run [migrations/manual-estimates.sql](migra
 - Owners edit the two GST registrations in Settings, configure Non-GST seller details, add estimate catalog items, and view combined estimate reporting under All Profiles. Staff can make enquiries and estimates, including manual line items and editable copies of catalog items.
 - Saved estimates receive a separate sequence by profile and calendar year. The database calculates discounts, per-line GST, charges and rounding and saves a snapshot of seller and customer details.
 - The estimate view supports printing, saving a PDF and opening a WhatsApp message with estimate details. Attach the PDF manually if needed. Estimates do not post to collections or the order ledger.
+
+## Saved order products
+
+Run [migrations/saved-products.sql](migrations/saved-products.sql) once in the existing Shopdesk Supabase project's SQL Editor. Fresh databases need `setup.sql` first. The existing admin and staff accounts can save and reuse products.
+
+In a New Order row, enter a job name and optionally fill in specs, unit and price. **Save Product** adds those fields to the catalog without submitting the order. Use **Add Saved Product** to search and copy a saved product into the order. You can edit the copied fields freely. Names, specs and units are matched case-insensitively with whitespace normalized. A price change alone does not create another catalog entry.
